@@ -29,17 +29,16 @@ def test_ac4_reverse_control_detects_planted_secret():
     plant_dir = ROOT / "tests" / "fixtures" / "reverse_control"
     plant_dir.mkdir(parents=True, exist_ok=True)
     plant = plant_dir / "planted_fake_secret.py"
-    # A clearly fake, deliberately-invalid token for reverse control only.
-    fake = "AKIA" + "FAKEFAKEFAKEFAKE"  # 4 + 16 = 20 chars, matches aws shape
-    plant.write_text("EXAMPLE_ONLY = %r\n" % fake, encoding="utf-8")
+    # Clearly fake key assignment (all A base64); triggers hardcoded_master_key.
+    fake = "A" * 43 + "="
+    plant.write_text("master_key = %r\n" % fake, encoding="utf-8")
     try:
         proc = _run(["--root", "."])  # include fixtures
         assert proc.returncode == 1, proc.stdout
         assert "findings=1" in proc.stdout, proc.stdout
-        assert "aws_access_key" in proc.stdout
+        assert "hardcoded_master_key" in proc.stdout
     finally:
         plant.unlink(missing_ok=True)
-        # Remove the now-empty fixture directory so a committed tree stays clean.
         for parent in (plant_dir, plant_dir.parent):
             try:
                 parent.rmdir()

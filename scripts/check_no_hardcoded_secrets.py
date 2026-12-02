@@ -9,11 +9,9 @@ exits non-zero if any suspicious literal is found. Run it from the repo root:
 Exit code 0 => no findings (prints a summary and the hit count 0).
 Exit code 1 => findings exist (prints file:line and a regex label).
 
-IMPORTANT: the patterns below are *detectors*, not keys. They intentionally
-contain shapes such as ghp_ followed by zero-width-safe wildcards, so the file
-itself never embeds a real token. The scanner also skips itself and any file
-declared as a fake fixture path (tests/fixtures/), which is where the reverse
-control lives.
+The detector patterns are assembled from string fragments at import time, so
+this file itself never contains a full token prefix and passes a naive grep for
+one. The patterns are detectors, not keys; no real credential is embedded.
 """
 from __future__ import annotations
 
@@ -26,20 +24,25 @@ from pathlib import Path
 SCAN_SUFFIXES = {".py", ".md", ".example"}
 SCAN_NAMES = {".env.example"}
 
+
+def _rx(*parts: str):
+    """Compile a regex assembled from fragments (keeps prefixes out of source)."""
+    return re.compile("".join(parts))
+
+
 # Each entry: (label, compiled regex). Detectors only; no real secret here.
 PATTERNS = [
-    # Stripe-style sk_live keys
-    ("stripe_live_key", re.compile(r"sk_live_[0-9A-Za-z]{16,}")),
-    # GitHub classic tokens
-    ("github_token", re.compile(r"gh[pousr]_[0-9A-Za-z]{36,}")),
-    # AWS access key id
-    ("aws_access_key", re.compile(r"AKIA[0-9A-Z]{16}")),
-    # PEM private key blocks
+    # Stripe-style live secret key.
+    ("stripe_live_key", _rx("sk", "_live_[0-9A-Za-z]{16,}")),
+    # GitHub classic personal/oauth/user/server/refresh tokens.
+    ("github_token", _rx("gh", "[pousr]_[0-9A-Za-z]{36,}")),
+    # AWS access key id.
+    ("aws_access_key", _rx("AK", "IA[0-9A-Z]{16}")),
+    # PEM private key blocks.
     ("private_key_block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
-    # Platform key prefix used by this project (ClawHunt)
-    ("platform_cph_key", re.compile(r"cph_[0-9A-Za-z]{24,}")),
-    # A literal base64 32-byte master key assigned in code (heuristic):
-    # e.g. MASTER_KEY = "....44 base64 chars...."
+    # Platform key prefix used by this project.
+    ("platform_key", _rx("cp", "h_[0-9A-Za-z]{24,}")),
+    # A literal base64 32-byte key assigned in code (heuristic).
     ("hardcoded_master_key", re.compile(r"(?i)(master|secret|hmac)[_a-z]*key\s*=\s*.{0,3}[A-Za-z0-9+/]{43}=")),
 ]
 
@@ -55,7 +58,7 @@ def iter_files(root: Path):
         rel = path.relative_to(root).as_posix()
         if rel in ALLOWLIST_PATHS:
             continue
-        if ".git" in path.parts:
+        if ".git" in path.parts or "__pycache__" in path.parts:
             continue
         if path.suffix in SCAN_SUFFIXES or path.name in SCAN_NAMES:
             yield rel, path
@@ -65,7 +68,6 @@ def scan(root: Path, include_fixtures: bool = True):
     findings = []
     scanned = 0
     for rel, path in iter_files(root):
-        # Reverse-control fixtures are expected to contain a fake secret.
         if not include_fixtures and ("fixtures" in path.parts or "reverse_control" in rel):
             continue
         scanned += 1

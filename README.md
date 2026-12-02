@@ -146,7 +146,7 @@ RESULT: PASS (no hardcoded secrets)
 ```
 
 - 反向对照（证明扫描器有效）：在临时文件 `tests/_reverse_control_planted.py` 放一个明显假的
-  AWS 形状串后重扫 → `findings=1`，命中 `aws_access_key`；`docs/checks/ac4-reverse-control.log` 留存。
+  base64 主密钥字面量后重扫 → `findings=1`，命中 `hardcoded_master_key`；`docs/checks/ac4-reverse-control.log` 留存。
   该临时文件扫描后即删除，**不进入主分支**；单测 `test_ac4_reverse_control_detects_planted_secret`
   在运行时临时生成并清理同样的假串，保证可复算。
 - 判定依据（实测）：`docs/checks/ac4-pg16.log` → `2 passed`。
