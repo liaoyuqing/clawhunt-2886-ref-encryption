@@ -41,6 +41,13 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
+
+# "python scripts/rotate_ref_keys.py" puts the scripts/ directory on sys.path,
+# not the repository root, so make the app package importable from either form.
+_ROOT = str(Path(__file__).resolve().parents[1])
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker

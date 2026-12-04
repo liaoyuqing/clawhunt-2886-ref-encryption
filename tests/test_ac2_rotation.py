@@ -12,12 +12,14 @@ Three properties are asserted here:
 """
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import func, select, update
 
+from app.config import Settings
 from app.crypto.envelope import DecryptionError, decrypt_field, key_version_of
 from app.models import Payee
 from app.services import payee_service
@@ -172,6 +174,15 @@ def test_ac2_seals_with_target_key_when_active_version_differs(
     _seed(session_factory, settings, ids)
     assert settings.active_key_version == 1
 
+    # Key material that claims to be v2 but is not the configured v2 KEK: the
+    # tokens must be unintelligible to it too (AAD + AEAD bind the ciphertext to
+    # the real target key, not merely to a version label).
+    impostor_v2 = Settings(
+        master_keys={2: os.urandom(32)},
+        active_key_version=2,
+        phone_hmac_key=settings.phone_hmac_key,
+    )
+
     processed, remaining = rotate(session_factory, settings, target_version=2, batch_size=7)
     assert processed == N
     assert remaining == 0
@@ -184,6 +195,8 @@ def test_ac2_seals_with_target_key_when_active_version_differs(
                 assert key_version_of(token) == 2, "ciphertext still sealed by a non-target key"
                 with pytest.raises(DecryptionError):
                     decrypt_field(token, settings_v1_only)
+                with pytest.raises(DecryptionError):
+                    decrypt_field(token, impostor_v2)
                 assert decrypt_field(token, settings), "target key must decrypt the rotated row"
 
     rows_off, tokens_off = verify(session_factory, 2)

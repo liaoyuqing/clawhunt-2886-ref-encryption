@@ -2,14 +2,14 @@
 SEED total=30 soft_deleted=8 seeded_version=1
 ===== ROTATE run #1: interrupted after 12 rows (REF_ACTIVE_KEY_VERSION=1, target=2) =====
   Traceback (most recent call last):
-  File "E:\AI�ӵ�\Clawhunt-3\delivery\work\2886\repo\scripts\rotate_ref_keys.py", line 181, in <module>
-  sys.exit(main())
-  ^^^^^^
-  File "E:\AI�ӵ�\Clawhunt-3\delivery\work\2886\repo\scripts\rotate_ref_keys.py", line 172, in main
-  processed, remaining = rotate(factory, settings, args.target_version, batch_size=args.batch,
-  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  File "E:\AI�ӵ�\Clawhunt-3\delivery\work\2886\repo\scripts\rotate_ref_keys.py", line 123, in rotate
-  raise RuntimeError("simulated interruption after %d rows" % processed)
+    File "E:\AI接单\Clawhunt-3\delivery\work\2886\repo\scripts\rotate_ref_keys.py", line 188, in <module>
+      sys.exit(main())
+               ^^^^^^
+    File "E:\AI接单\Clawhunt-3\delivery\work\2886\repo\scripts\rotate_ref_keys.py", line 179, in main
+      processed, remaining = rotate(factory, settings, args.target_version, batch_size=args.batch,
+                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "E:\AI接单\Clawhunt-3\delivery\work\2886\repo\scripts\rotate_ref_keys.py", line 130, in rotate
+      raise RuntimeError("simulated interruption after %d rows" % processed)
   RuntimeError: simulated interruption after 12 rows
 run1_exit=1 (non-zero = simulated interruption as expected)
 ===== ROTATE run #2: resume to completion =====
@@ -20,5 +20,7 @@ run2_exit=0
 run3_exit=0
 ===== VERIFY: all rows including soft-deleted =====
 verify total_rows=30 soft_deleted_rows=8 decrypt_failures=0 rows_off_version=0 tokens_off_version=0 old_key_still_opens=0
+remaining_old_version=0
 db_version=PostgreSQL 16.16
 RESULT: PASS
+

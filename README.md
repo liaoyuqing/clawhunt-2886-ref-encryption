@@ -53,16 +53,16 @@ HMAC-SHA256，输出稳定 64 位十六进制指纹，可在不存明文、不�
 轮换的两个易错点在本实现中被显式处理：
 
 1. **软删除行也要轮换。** 取行与「剩余旧版本数」统计都不带 `deleted_at` 过滤
-   （`scripts/rotate_ref_keys.py:79` 的 `_pending`，过滤条件在 `scripts/rotate_ref_keys.py:84`）。软删除的收款方仍是加密记录，
+   （`scripts/rotate_ref_keys.py:86` 的 `_pending`，过滤条件在 `scripts/rotate_ref_keys.py:91`）。软删除的收款方仍是加密记录，
    主密钥退役后它同样必须能解密；若统计把软删除行排除，脚本会报 `remaining_old_version=0`
    而库里仍有旧密钥密文。
 2. **加密用的是「目标版本」密钥，不是「当前激活版本」。** `encrypt_field` 新增
    `version=` 形参（`app/crypto/envelope.py:57`），轮换时显式传 `version=target_version`
-   （`scripts/rotate_ref_keys.py:69`），并在写库前断言新令牌自带的 `v` 确实等于目标版本
-   （`scripts/rotate_ref_keys.py:70`）。真实运维顺序通常是「先跑轮换、再把
+   （`scripts/rotate_ref_keys.py:76`），并在写库前断言新令牌自带的 `v` 确实等于目标版本
+   （`scripts/rotate_ref_keys.py:77`）。真实运维顺序通常是「先跑轮换、再把
    `REF_ACTIVE_KEY_VERSION` 调高」，此时若沿用激活版本，行会被标成目标版本而密文仍在旧
    KEK 下，旧密钥一退役这些行就永久失读。
-3. **轮完自检。** `verify()`（`scripts/rotate_ref_keys.py:135`）遍历全部行，分别统计
+3. **轮完自检。** `verify()`（`scripts/rotate_ref_keys.py:142`）遍历全部行，分别统计
    「列版本不符」`rows_off_version` 与「令牌密文版本不符」`tokens_off_version`，
    任一非 0 则命令行退出码为 2，便于运维重跑。
 
@@ -129,8 +129,8 @@ TEST_DATABASE_URL=postgresql+psycopg://<user>:<password>@<db-host>:<port>/<db> p
 
 ### AC2 密钥轮换脚本中途中断后重跑，全部记录都能用新密钥解密（有测试）
 
-- 实现入口：`scripts/rotate_ref_keys.py` 的 `rotate`（`scripts/rotate_ref_keys.py:87`），按 `key_version` 分批 + 按批提交；
-  取行与剩余统计走 `_pending`（`scripts/rotate_ref_keys.py:79`），**不带 `deleted_at` 过滤**，软删除行同样轮换。
+- 实现入口：`scripts/rotate_ref_keys.py` 的 `rotate`（`scripts/rotate_ref_keys.py:94`），按 `key_version` 分批 + 按批提交；
+  取行与剩余统计走 `_pending`（`scripts/rotate_ref_keys.py:86`），**不带 `deleted_at` 过滤**，软删除行同样轮换。
 - 单测（4 例，`tests/test_ac2_rotation.py`）：
   - `test_ac2_interrupt_then_resume`——25 条记录，`batch_size=5 fail_after=7` 在提交前抛异常模拟中断，
     重跑至结束；断言「新密钥解密失败数 `bad==0`」「全部记录 `key_version==2` 且每个密文 `v==2`」「记录总数不变」。
@@ -144,7 +144,8 @@ TEST_DATABASE_URL=postgresql+psycopg://<user>:<password>@<db-host>:<port>/<db> p
 - 判定依据（实测）：`docs/checks/ac2-pg16.log` → `4 passed`；上列断言的实测数值均来自该日志与
   `docs/checks/ac2-cli-rotation.log`（脚本级：`decrypt_failures=0` / `rows_off_version=0` /
   `tokens_off_version=0` / `old_key_still_opens=0`）。
-- 真实脚本级取证（非单测，30 行含 8 行软删除，轮换期间 `REF_ACTIVE_KEY_VERSION` 故意保持 1）：
+- 真实脚本级取证（非单测，30 行含 8 行软删除，轮换期间 `REF_ACTIVE_KEY_VERSION` 故意保持 1；
+  由 `scripts/ac2_rotation_cli_check.py` 生成，设好环境变量即可原样复跑）：
   `docs/checks/ac2-cli-rotation.log` → 第 1 次 `--batch 10 --fail-after 12` 中断（`run1_exit=1`），
   第 2 次续跑 `rotated_rows=20 remaining_old_version=0 rows_off_version=0 tokens_off_version=0`（`run2_exit=0`），
   第 3 次 `rotated_rows=0`（幂等），校验输出
@@ -169,11 +170,11 @@ TEST_DATABASE_URL=postgresql+psycopg://<user>:<password>@<db-host>:<port>/<db> p
 - 扫描结果（可直接复算）：`docs/checks/ac4-scan.log` →
 
 ```
-scanned_files=31 findings=0
+scanned_files=32 findings=0
 RESULT: PASS (no hardcoded secrets)
 ```
 
-- 反向对照（证明扫描器有效）：在临时文件 `tests/_reverse_control_planted.py` 放一个明显假的
+- 反向对照（证明扫描器有效）：在临时文件 `tests/fixtures/reverse_control/planted_fake_secret.py` 放一个明显假的
   base64 主密钥字面量后重扫 → `findings=1`，命中 `hardcoded_master_key`；`docs/checks/ac4-reverse-control.log` 留存。
   该临时文件扫描后即删除，**不进入主分支**；单测 `test_ac4_reverse_control_detects_planted_secret`
   在运行时临时生成并清理同样的假串，保证可复算。
@@ -188,14 +189,16 @@ RESULT: PASS (no hardcoded secrets)
 | AC1 | `python -m pytest tests/test_ac1_no_plaintext.py -v` | `2 passed` |
 | AC2 | `python -m pytest tests/test_ac2_rotation.py -v` | `4 passed` |
 | AC2(脚本) | `python scripts/rotate_ref_keys.py --target-version 2 --batch 10 --fail-after 12` 后重跑 `--batch 10` | `rotated_rows=20 remaining_old_version=0 rows_off_version=0 tokens_off_version=0 target_version=2` |
+| AC2(可复算脚本) | `REF_ACTIVE_KEY_VERSION=1 python scripts/ac2_rotation_cli_check.py`（真实 PG16，自建 30 行含 8 行软删除） | 两次重置后 `rotated_rows=20`、`remaining_old_version=0`；`verify total_rows=30 soft_deleted_rows=8 ... old_key_still_opens=0`；`RESULT: PASS` |
 | AC3 | `python -m pytest tests/test_ac3_reveal.py -v` | `8 passed` |
 | AC4 | `python scripts/check_no_hardcoded_secrets.py --root . --exclude-fixtures` | `scanned_files=.. findings=0` / `RESULT: PASS` |
 | AC4(反向) | 放临时假串后 `python scripts/check_no_hardcoded_secrets.py --root .` | `findings=1` / `RESULT: FAIL` |
 | 全量 | `python -m pytest`（PG16） | `32 passed` |
 | 迁移 | `python -m alembic upgrade head` / `downgrade base` | 退出码 0 |
 
-实测本机 PostgreSQL 16.16 全量：`32 passed, 1 warning in 50.19s`（`docs/checks/pytest-pg16.log`，
-末行另记 `engine=PostgreSQL+16.16`）。
+实测本机 PostgreSQL 16.16 全量：`32 passed, 1 warning in 148.44s`（`docs/checks/pytest-pg16.log`，
+末行另记 `engine=PostgreSQL+16.16 db=dazi_test16`；本轮为避免与其他交付并发争用，测试表建在
+该测试库内的独立 schema `pid2886` 中，跑完即 DROP）。
 
 ## 6. 依赖对接点（S2-IAM 接口桩）
 
