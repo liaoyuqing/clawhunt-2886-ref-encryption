@@ -1,3 +1,5 @@
-scanned_files=33 findings=1
-HIT tests/fixtures/reverse_control/planted_fake_secret.py:1 [hardcoded_master_key] master_key = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
+﻿scanned_files=35 findings=1
+HIT tests/planted_tmp/planted_fake_secret.py:1 [hardcoded_master_key] master_key = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='
 RESULT: FAIL (hardcoded secrets found)
+
+exit=1

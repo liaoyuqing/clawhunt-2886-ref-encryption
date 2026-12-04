@@ -134,3 +134,58 @@ def test_ac3_masked_view_hides_full_account(client, session_factory, settings, i
     body = resp.json()
     assert body["bank_account"] == "************3456"
     assert BANK not in resp.text
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "x" * 201,                 # one past the 200-character cap
+        "settlement\npayout",      # embedded newline (C0 control)
+        "settlement\x00payout",    # NUL
+        "settlement\x7fpayout",    # DEL
+    ],
+)
+def test_ac3_reason_rejected_when_too_long_or_has_control_chars(
+    client, session_factory, settings, ids, reason
+):
+    c, _ = client
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        user_id=ids["user_id"], roles=frozenset({"finance"}), org_id=ids["org_id"]
+    )
+    payee_id = _make_payee(session_factory, settings, ids)
+    before = _audit_count(session_factory)
+    resp = c.post(
+        "/api/admin/ref/payees/%s/reveal-account" % payee_id, json={"reason": reason}
+    )
+    assert resp.status_code == 422, resp.text
+    assert _audit_count(session_factory) == before
+
+
+def test_ac3_reason_trimmed_and_length_cap_boundary(client, session_factory, settings, ids):
+    c, _ = client
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        user_id=ids["user_id"], roles=frozenset({"finance"}), org_id=ids["org_id"]
+    )
+    payee_id = _make_payee(session_factory, settings, ids)
+
+    resp = c.post(
+        "/api/admin/ref/payees/%s/reveal-account" % payee_id,
+        json={"reason": "   settlement payout   "},
+    )
+    assert resp.status_code == 200, resp.text
+    with session_factory() as db:
+        row = db.execute(
+            select(SensitiveAccessLog).order_by(SensitiveAccessLog.created_at.desc())
+        ).scalars().first()
+        assert row.reason == "settlement payout"
+
+    exact = "s" * 200
+    resp2 = c.post(
+        "/api/admin/ref/payees/%s/reveal-account" % payee_id, json={"reason": exact}
+    )
+    assert resp2.status_code == 200, resp2.text
+    with session_factory() as db:
+        row = db.execute(
+            select(SensitiveAccessLog).order_by(SensitiveAccessLog.created_at.desc())
+        ).scalars().first()
+        assert row.reason == exact

@@ -1,16 +1,39 @@
-===== alembic upgrade head (fresh database) =====
-INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+﻿db_version=PostgreSQL 16.16 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 12.3.0 20230508 (Anolis OS 12.3.0-15), 64-bit
+schema_created=pid2886r3
+=== upgrade head ===
+python : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+At line:1 char:1162
++ ... checks/alembic-pg16.log; (python -m alembic upgrade head 2>&1 | Out-S ...
++                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (INFO  [alembic....PostgresqlImpl.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running upgrade  -> 0001_ref_core, create ref_payees and sensitive_access_logs
+
 exit=0
-===== alembic downgrade base =====
-INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+=== downgrade base ===
+python : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+At line:1 char:1451
++ ... ecks/alembic-pg16.log; (python -m alembic downgrade base 2>&1 | Out-S ...
++                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (INFO  [alembic....PostgresqlImpl.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running downgrade 0001_ref_core -> , create ref_payees and sensitive_access_logs
+
 exit=0
-===== alembic upgrade head (again) =====
-INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+=== upgrade head (again) ===
+python : INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+At line:1 char:1748
++ ... checks/alembic-pg16.log; (python -m alembic upgrade head 2>&1 | Out-S ...
++                               ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (INFO  [alembic....PostgresqlImpl.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
 INFO  [alembic.runtime.migration] Will assume transactional DDL.
 INFO  [alembic.runtime.migration] Running upgrade  -> 0001_ref_core, create ref_payees and sensitive_access_logs
+
 exit=0
-engine=PostgreSQL+16.16 db=dazi_test16 schema=pid2886
+schema_dropped=pid2886r3

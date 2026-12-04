@@ -26,6 +26,32 @@ class RevealRequest(BaseModel):
     reason: str = Field(default="", description="Why the full account is being viewed")
 
 
+REASON_MAX_LEN = 200
+# C0 control characters plus DEL: never valid in an audit reason and a common
+# way to smuggle newlines or terminal escapes into audit exports.
+_CONTROL_CHARS = set(range(0x20)) | {0x7F}
+
+
+def _clean_reason(raw: str) -> str:
+    """Validate and normalise the reveal reason before it is audited.
+
+    Blank -> 422, longer than REASON_MAX_LEN -> 422, C0/DEL control character
+    -> 422. Surrounding whitespace is stripped, so the audited value is the
+    value the caller meant to record.
+    """
+    reason = (raw or "").strip()
+    if not reason:
+        raise HTTPException(status_code=422, detail="reason is required to reveal bank account")
+    if len(reason) > REASON_MAX_LEN:
+        raise HTTPException(
+            status_code=422,
+            detail="reason must be at most %d characters" % REASON_MAX_LEN,
+        )
+    if any(ord(ch) in _CONTROL_CHARS for ch in reason):
+        raise HTTPException(status_code=422, detail="reason must not contain control characters")
+    return reason
+
+
 def _client_ip(request: Request) -> str | None:
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
@@ -48,15 +74,14 @@ def reveal_bank_account(
 
     Access rules:
     - Only the finance role may reveal a full bank account (others get 403).
-    - A non-empty reason is mandatory (missing/blank -> 422).
+    - A non-empty reason is mandatory and must be at most 200 characters with
+      no control characters (any violation -> 422).
     - Every successful reveal appends exactly one sensitive_access_logs row.
     """
     if not principal.has_role("finance"):
         raise HTTPException(status_code=403, detail="finance role required to reveal bank account")
 
-    reason = (body.reason or "").strip()
-    if not reason:
-        raise HTTPException(status_code=422, detail="reason is required to reveal bank account")
+    reason = _clean_reason(body.reason)
 
     payee = db.get(Payee, payee_id)
     if payee is None or payee.deleted_at is not None:

@@ -1,0 +1,19 @@
+﻿CASE=roundtrip_plaintext EXPECT='1234567890123456' ACTUAL='1234567890123456' PASS
+CASE=envelope_prefix EXPECT=True ACTUAL=True PASS
+CASE=roundtrip_key_version EXPECT=1 ACTUAL=1 PASS
+CASE=wrong_kek_rejected EXPECT=DecryptionError ACTUAL=DecryptionError: authentication failed: wrong key or tampered token PASS
+CASE=explicit_version_tag EXPECT=2 ACTUAL=2 PASS
+CASE=explicit_version_decrypts_with_target EXPECT='1234567890123456' ACTUAL='1234567890123456' PASS
+CASE=v2_token_unreadable_with_only_v1 EXPECT=DecryptionError ACTUAL=DecryptionError: master key for version 2 is not available PASS
+CASE=mask_bank_account EXPECT='************3456' ACTUAL='************3456' PASS
+CASE=mask_id_number EXPECT='1****************4' ACTUAL='1****************4' PASS
+CASE=mask_phone EXPECT='138****8000' ACTUAL='138****8000' PASS
+CASE=hmac_is_64_hex EXPECT=True ACTUAL=True PASS
+CASE=hmac_normalises_punctuation EXPECT='d1d267d8afa18416ad58b26718cc9a7ed87ce9a267cc53ae5f2694827582a118' ACTUAL='d1d267d8afa18416ad58b26718cc9a7ed87ce9a267cc53ae5f2694827582a118' PASS
+CASE=hmac_changes_with_key EXPECT=False ACTUAL=False PASS
+CASE=hmac_not_reversible EXPECT=False ACTUAL=False PASS
+CASE=tampered_ciphertext_rejected EXPECT=DecryptionError ACTUAL=DecryptionError: authentication failed: wrong key or tampered token PASS
+CASE=unknown_version_raises_configerror EXPECT=ConfigError ACTUAL=ConfigError: unknown key_version 3; known=[1, 2] PASS
+OFFLINE_SELFCHECK_OK
+
+exit=0

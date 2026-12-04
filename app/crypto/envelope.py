@@ -66,6 +66,10 @@ def encrypt_field(plaintext, settings, *, kind="generic", version=None):
     starts before REF_ACTIVE_KEY_VERSION is bumped must still seal with the
     target KEK, otherwise a row could be stamped with the target version while
     its ciphertext stayed under the old KEK.
+
+    `version` must already exist in `settings.master_keys`: an unknown version
+    raises `ConfigError` from `settings.kek()` before any ciphertext is
+    produced, so a caller can never seal data under a key that is not loaded.
     """
     if plaintext is None:
         return None

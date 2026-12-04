@@ -1,2 +1,4 @@
-scanned_files=32 findings=0
+﻿scanned_files=34 findings=0
 RESULT: PASS (no hardcoded secrets)
+
+exit=0

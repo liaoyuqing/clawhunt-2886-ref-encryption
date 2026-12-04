@@ -24,3 +24,4 @@ remaining_old_version=0
 db_version=PostgreSQL 16.16
 RESULT: PASS
 
+exit=0

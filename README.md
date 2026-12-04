@@ -20,6 +20,9 @@
 | 无硬编码密钥扫描器 | `scripts/check_no_hardcoded_secrets.py` |
 | 数据库迁移（建表 + 审计表） | `alembic/versions/0001_ref_core.py` |
 | S2-IAM 接口桩 | `app/integrations/iam.py` |
+| 本地 PostgreSQL（Docker，可选） | `docker-compose.yml` |
+| 本地密钥生成（标准库，不落盘） | `scripts/gen_keys.py` |
+| 离线自检（不连数据库） | `scripts/offline_selfcheck.py` |
 | 测试 | `tests/` |
 | 取证日志 | `docs/checks/` |
 
@@ -68,7 +71,10 @@ HMAC-SHA256，输出稳定 64 位十六进制指纹，可在不存明文、不�
 
 **访问审计。** `sensitive_access_logs` 记录 viewer_id、field、payee_id、reason、ip、created_at。
 `POST /api/admin/ref/payees/{id}/reveal-account`：非 finance 角色 403 且不写审计；
-finance 且 reason 非空 → 200 且恰好写 1 条审计；finance 但 reason 为空 → 422。
+finance 且 reason 合法 → 200 且恰好写 1 条审计；finance 但 reason 为空 → 422。
+reason 入库前会先 `strip()`，长度上限 200 字符，且拒绝任何 C0 控制字符/DEL——
+空串、超长、带换行或 NUL 的请求一律 422 且不写审计，避免审计表被塞入不可读或
+可伪造换行的文本（`app/api/ref.py` 的 `_clean_reason`）。
 
 ## 3. 依赖与运行环境
 
@@ -85,11 +91,13 @@ python -m pip install -r requirements.txt
 配置环境变量（示例键见 `.env.example`，值由部署方生成，绝不入库）：
 
 ```
-# REF_MASTER_KEYS 为 JSON 映射：{"1":"<base64 32字节>","2":"<base64 32字节>"}
-# 生成一把主密钥：  openssl rand -base64 32
-export REF_MASTER_KEYS=...
+# 一次性生成两把 32 字节主密钥（v1、v2）与手机号 HMAC key；只打印、不落盘：
+python scripts/gen_keys.py
+
+# 把上面输出的四行粘到当前 shell（或按 .env.example 写成 .env）：
+export REF_MASTER_KEYS='{"1":"<gen_keys 输出>","2":"<gen_keys 输出>"}'
 export REF_ACTIVE_KEY_VERSION=1
-export REF_PHONE_HMAC_KEY=...
+export REF_PHONE_HMAC_KEY='<gen_keys 输出>'
 export REF_KMS_PROVIDER=env
 export DATABASE_URL=...   # 例如 postgresql+psycopg://<user>:<password>@<db-host>:<port>/<db>
 ```
@@ -115,12 +123,40 @@ python -m pytest
 TEST_DATABASE_URL=postgresql+psycopg://<user>:<password>@<db-host>:<port>/<db> python -m pytest
 ```
 
+### 从零复现（Docker，可选）
+
+本机没有现成 PostgreSQL 时，用 `docker-compose.yml` 起一个 `postgres:16`（库名 `ref`，
+带 `pg_isready` 健康检查，映射 5432）：
+
+```
+docker compose up -d            # 期望：postgres 容器启动
+docker compose ps               # 期望：postgres ... (healthy)
+python -m pip install -r requirements.txt
+python scripts/gen_keys.py      # 打印 REF_MASTER_KEYS / REF_ACTIVE_KEY_VERSION / REF_PHONE_HMAC_KEY / REF_KMS_PROVIDER
+export DATABASE_URL=postgresql+psycopg://ref:ref_local_dev_only@127.0.0.1:5432/ref
+python -m alembic upgrade head  # 期望：INFO ... Running upgrade  -> 0001_ref_core
+python -m pytest                # 期望：37 passed
+```
+
+说明：本交付的实测跑在已有 PostgreSQL 16.16 实例上，**当前开发机没有 Docker**
+（`docker` 命令不存在），因此 `docker-compose.yml` 未在本机执行，上面的步骤按标准
+`postgres:16` 镜像编写；已有 PostgreSQL 16 的读者可跳过第一步，直接设置 `DATABASE_URL`。
+不依赖数据库的密码原语可用 `python scripts/offline_selfcheck.py` 自检（见下节）。
+
 ## 4. 逐条 AC 核对表
 
 ### AC1 数据库里银行账号、证件号、手机号字段均无明文（直接查库断言）
 
 - 实现入口：`app/services/payee_service.py` 的 `create_payee` 落库前调用
   `encrypt_field`（`app/crypto/envelope.py:57`）；列为 `app/models.py:37` 起 `ref_payees` 的三个 `*_encrypted` 列。
+- 密码原语：`encrypt_field` 每个值现场生成随机 256 位 DEK，用 AES-256-GCM 加密明文
+  （AAD `ref-field|v=<ver>|kind=<kind>`），再用该版本 KEK 以 AES-256-GCM 包裹 DEK
+  （AAD `ref-dek|v=<ver>`），落库令牌为 `refenc1:<base64(JSON)>`，内含 `v/kind/dn/dc/wn/wd`。
+  `decrypt_field`（`app/crypto/envelope.py:119`）按令牌自带 `v` 选 KEK；密钥缺失抛 `ConfigError`，
+  密文被篡改抛 `DecryptionError`（`authentication failed: wrong key or tampered token`）。
+- 脱敏与查重：`mask_field`（`app/crypto/mask.py:51`）银行账号留后 4、证件号留首尾各 1、手机号留前 3 后 4，
+  过短值退化遮蔽；`hmac_phone_hash`（`app/crypto/hmac_hash.py`）对规范化手机号做 HMAC-SHA256，
+  输出 64 位十六进制指纹，不可逆，只用于查重。
 - 测试：`tests/test_ac1_no_plaintext.py::test_ac1_no_plaintext_in_database`、`::test_ac1_stored_columns_are_envelope_tokens`（2 例）。
 - 做法：插入已知明文 `1234567890123456` / `110101199001011234` / `13800138000`，再用原生 SQL
   `SELECT ... LIKE '%<plaintext>%'` 直接查原始列，断言命中数 `bank_hits=0 / idn_hits=0 / phone_hits=0`，
@@ -155,12 +191,15 @@ TEST_DATABASE_URL=postgresql+psycopg://<user>:<password>@<db-host>:<port>/<db> p
 ### AC3 非 finance 调用查看完整账号接口返回 403；finance 查看后审计表增加一条（有测试）
 
 - 实现入口：`app/api/ref.py` 的 `reveal_bank_account`（`app/api/ref.py:39`）；审计表 `app/models.py:51` 起 `sensitive_access_logs`。
-- 测试：`tests/test_ac3_reveal.py`（共 8 例，参数化）：
+- 测试：`tests/test_ac3_reveal.py`（共 13 例，参数化）：
   - 非 finance 角色矩阵 `admin / viewer / finance_readonly / 空` → 状态码 403 且审计行数增量 0。
   - finance + reason → 状态码 200，审计行数增量 1，且该行 viewer_id/field(`bank_account`)/payee_id/reason/ip 与请求一致。
   - finance 无 reason（`{"reason":""}` 与 `{}`）→ 422/400 且审计行数增量 0。
   - 脱敏视图 `GET /payees/{id}` 返回 `************3456`，响应体中不含完整账号。
-- 判定依据（实测）：`docs/checks/ac3-pg16.log` → `8 passed`。
+  - reason 加固：strip 后为空、超过 200 字符、含 C0 控制字符或 DEL 一律 422 且审计增量为 0
+    （`test_ac3_reason_rejected_when_too_long_or_has_control_chars`，4 组参数化）；
+    首尾空格被 strip 后才入库、恰好 200 字符可通过（`test_ac3_reason_trimmed_and_length_cap_boundary`）。
+- 判定依据（实测）：`docs/checks/ac3-pg16.log` → `13 passed, 1 warning`。
 
 ### AC4 代码中无硬编码密钥，grep 检查结果附在 PR
 
@@ -193,12 +232,13 @@ RESULT: PASS (no hardcoded secrets)
 | AC3 | `python -m pytest tests/test_ac3_reveal.py -v` | `8 passed` |
 | AC4 | `python scripts/check_no_hardcoded_secrets.py --root . --exclude-fixtures` | `scanned_files=.. findings=0` / `RESULT: PASS` |
 | AC4(反向) | 放临时假串后 `python scripts/check_no_hardcoded_secrets.py --root .` | `findings=1` / `RESULT: FAIL` |
-| 全量 | `python -m pytest`（PG16） | `32 passed` |
+| 离线自检 | `python scripts/offline_selfcheck.py`（不连数据库） | 每条 `CASE=... ACTUAL=... PASS`，末行 `OFFLINE_SELFCHECK_OK` |
+| 全量 | `python -m pytest`（PG16） | `37 passed` |
 | 迁移 | `python -m alembic upgrade head` / `downgrade base` | 退出码 0 |
 
-实测本机 PostgreSQL 16.16 全量：`32 passed, 1 warning in 148.44s`（`docs/checks/pytest-pg16.log`，
-末行另记 `engine=PostgreSQL+16.16 db=dazi_test16`；本轮为避免与其他交付并发争用，测试表建在
-该测试库内的独立 schema `pid2886` 中，跑完即 DROP）。
+实测本机 PostgreSQL 16.16 全量：`37 passed, 1 warning in 74.17s`（`docs/checks/pytest-pg16.log`）；
+为避免与其他交付并发争用，测试表建在独立 schema `pid2886r3` 中，跑完即 DROP。
+`python scripts/offline_selfcheck.py` 的完整输出存于 `docs/checks/offline-selfcheck.log`（末行 `OFFLINE_SELFCHECK_OK`）。
 
 ## 6. 依赖对接点（S2-IAM 接口桩）
 

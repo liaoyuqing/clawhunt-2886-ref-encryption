@@ -1,0 +1,21 @@
+# Local PostgreSQL for the reference/identity encryption delivery.
+# Pinned to PostgreSQL 16 so the schema and the ADR match the tested version.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: ref
+      POSTGRES_PASSWORD: ref_local_dev_only
+      POSTGRES_DB: ref
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ref -d ref"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - ref_pgdata:/var/lib/postgresql/data
+
+volumes:
+  ref_pgdata:
