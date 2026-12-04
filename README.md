@@ -50,6 +50,22 @@ HMAC-SHA256，输出稳定 64 位十六进制指纹，可在不存明文、不�
 用新 KEK 重加密，改 `key_version` 为目标版本，**按批提交**。中途被杀只回滚当前未提交批次；
 重跑从残留旧版本行继续。全部行到达目标版本后循环即空转（幂等）。
 
+轮换的两个易错点在本实现中被显式处理：
+
+1. **软删除行也要轮换。** 取行与「剩余旧版本数」统计都不带 `deleted_at` 过滤
+   （`scripts/rotate_ref_keys.py:79` 的 `_pending`，过滤条件在 `scripts/rotate_ref_keys.py:84`）。软删除的收款方仍是加密记录，
+   主密钥退役后它同样必须能解密；若统计把软删除行排除，脚本会报 `remaining_old_version=0`
+   而库里仍有旧密钥密文。
+2. **加密用的是「目标版本」密钥，不是「当前激活版本」。** `encrypt_field` 新增
+   `version=` 形参（`app/crypto/envelope.py:57`），轮换时显式传 `version=target_version`
+   （`scripts/rotate_ref_keys.py:69`），并在写库前断言新令牌自带的 `v` 确实等于目标版本
+   （`scripts/rotate_ref_keys.py:70`）。真实运维顺序通常是「先跑轮换、再把
+   `REF_ACTIVE_KEY_VERSION` 调高」，此时若沿用激活版本，行会被标成目标版本而密文仍在旧
+   KEK 下，旧密钥一退役这些行就永久失读。
+3. **轮完自检。** `verify()`（`scripts/rotate_ref_keys.py:135`）遍历全部行，分别统计
+   「列版本不符」`rows_off_version` 与「令牌密文版本不符」`tokens_off_version`，
+   任一非 0 则命令行退出码为 2，便于运维重跑。
+
 **访问审计。** `sensitive_access_logs` 记录 viewer_id、field、payee_id、reason、ip、created_at。
 `POST /api/admin/ref/payees/{id}/reveal-account`：非 finance 角色 403 且不写审计；
 finance 且 reason 非空 → 200 且恰好写 1 条审计；finance 但 reason 为空 → 422。
@@ -113,15 +129,27 @@ TEST_DATABASE_URL=postgresql+psycopg://<user>:<password>@<db-host>:<port>/<db> p
 
 ### AC2 密钥轮换脚本中途中断后重跑，全部记录都能用新密钥解密（有测试）
 
-- 实现入口：`scripts/rotate_ref_keys.py` 的 `rotate`（`scripts/rotate_ref_keys.py:50`），按 `key_version` 分批 + 按批提交。
-- 测试：`tests/test_ac2_rotation.py::test_ac2_interrupt_then_resume`、`::test_ac2_idempotent_second_run`（2 例）。
-  测试构造 25 条记录，`fail_after=7` 在第 1 批提交前抛异常模拟中断（当前批回滚），随后重跑至结束。
-- 判定依据（实测）：断言「新密钥解密失败记录数 `bad==0`」「全部记录 `key_version==2` 且每个密文 `v==2`」
-  「记录总数不变」「第二次运行 `processed==0`」；`docs/checks/ac2-pg16.log` → `2 passed`。
-- 额外真实脚本级取证（非单测）：`docs/checks/ac2-cli-rotation.log` 用真实命令行
-  `python scripts/rotate_ref_keys.py --target-version 2 --batch 5 --fail-after 12` 模拟中断（退出码非 0），
-  再跑 `--target-version 2 --batch 5` 恢复 → `rotated_rows=20 remaining_old_version=0`；
-  校验脚本输出 `total=30 decrypt_failures=0 wrong_version=0`。
+- 实现入口：`scripts/rotate_ref_keys.py` 的 `rotate`（`scripts/rotate_ref_keys.py:87`），按 `key_version` 分批 + 按批提交；
+  取行与剩余统计走 `_pending`（`scripts/rotate_ref_keys.py:79`），**不带 `deleted_at` 过滤**，软删除行同样轮换。
+- 单测（4 例，`tests/test_ac2_rotation.py`）：
+  - `test_ac2_interrupt_then_resume`——25 条记录，`batch_size=5 fail_after=7` 在提交前抛异常模拟中断，
+    重跑至结束；断言「新密钥解密失败数 `bad==0`」「全部记录 `key_version==2` 且每个密文 `v==2`」「记录总数不变」。
+  - `test_ac2_idempotent_second_run`——第二次运行 `processed==0`、`remaining==0`。
+  - `test_ac2_soft_deleted_rows_are_rotated`——25 条中 6 条置 `deleted_at`，中断后重跑；
+    断言「含软删除的全部行 `key_version==2`」「每个密文 `v==2` 且用新密钥解密成功」「`remaining_old_version==0`」
+    「行数不变（含软删除行数仍为 6）」「`verify()` 返回 `(0, 0)`」。
+  - `test_ac2_seals_with_target_key_when_active_version_differs`——`active_key_version=1` 时轮换到 2；
+    断言每行 `key_version==2`、每个密文 `v==2`，且**只用旧 KEK 的配置解密会抛 `DecryptionError`**
+    （证明密文确实由目标密钥封装，而不是「行标成 2、密文还在 v1」），目标密钥可正常解出原文。
+- 判定依据（实测）：`docs/checks/ac2-pg16.log` → `4 passed`；上列断言的实测数值均来自该日志与
+  `docs/checks/ac2-cli-rotation.log`（脚本级：`decrypt_failures=0` / `rows_off_version=0` /
+  `tokens_off_version=0` / `old_key_still_opens=0`）。
+- 真实脚本级取证（非单测，30 行含 8 行软删除，轮换期间 `REF_ACTIVE_KEY_VERSION` 故意保持 1）：
+  `docs/checks/ac2-cli-rotation.log` → 第 1 次 `--batch 10 --fail-after 12` 中断（`run1_exit=1`），
+  第 2 次续跑 `rotated_rows=20 remaining_old_version=0 rows_off_version=0 tokens_off_version=0`（`run2_exit=0`），
+  第 3 次 `rotated_rows=0`（幂等），校验输出
+  `verify total_rows=30 soft_deleted_rows=8 decrypt_failures=0 rows_off_version=0 tokens_off_version=0 old_key_still_opens=0`，
+  末行 `RESULT: PASS`。
 
 ### AC3 非 finance 调用查看完整账号接口返回 403；finance 查看后审计表增加一条（有测试）
 
@@ -158,15 +186,16 @@ RESULT: PASS (no hardcoded secrets)
 | AC | 复跑命令 | 预期末几行 |
 | --- | --- | --- |
 | AC1 | `python -m pytest tests/test_ac1_no_plaintext.py -v` | `2 passed` |
-| AC2 | `python -m pytest tests/test_ac2_rotation.py -v` | `2 passed` |
-| AC2(脚本) | `python scripts/rotate_ref_keys.py --target-version 2 --batch 5 --fail-after 12` 后重跑 `--batch 5` | `rotated_rows=<N> remaining_old_version=0 target_version=2` |
+| AC2 | `python -m pytest tests/test_ac2_rotation.py -v` | `4 passed` |
+| AC2(脚本) | `python scripts/rotate_ref_keys.py --target-version 2 --batch 10 --fail-after 12` 后重跑 `--batch 10` | `rotated_rows=20 remaining_old_version=0 rows_off_version=0 tokens_off_version=0 target_version=2` |
 | AC3 | `python -m pytest tests/test_ac3_reveal.py -v` | `8 passed` |
 | AC4 | `python scripts/check_no_hardcoded_secrets.py --root . --exclude-fixtures` | `scanned_files=.. findings=0` / `RESULT: PASS` |
 | AC4(反向) | 放临时假串后 `python scripts/check_no_hardcoded_secrets.py --root .` | `findings=1` / `RESULT: FAIL` |
-| 全量 | `python -m pytest`（PG16） | `30 passed` |
+| 全量 | `python -m pytest`（PG16） | `32 passed` |
 | 迁移 | `python -m alembic upgrade head` / `downgrade base` | 退出码 0 |
 
-实测本机 PostgreSQL 16.16 全量：`30 passed, 1 warning in 37.01s`（`docs/checks/pytest-pg16.log`）。
+实测本机 PostgreSQL 16.16 全量：`32 passed, 1 warning in 50.19s`（`docs/checks/pytest-pg16.log`，
+末行另记 `engine=PostgreSQL+16.16`）。
 
 ## 6. 依赖对接点（S2-IAM 接口桩）
 

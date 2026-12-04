@@ -70,5 +70,25 @@ def settings_v2(settings):
 
 
 @pytest.fixture()
+def settings_v2_only(settings):
+    """Only the new KEK is configured: proves a token really is sealed by v2."""
+    return Settings(
+        master_keys={2: settings.master_keys[2]},
+        active_key_version=2,
+        phone_hmac_key=settings.phone_hmac_key,
+    )
+
+
+@pytest.fixture()
+def settings_v1_only(settings):
+    """Only the old KEK is configured: it must not be able to open rotated rows."""
+    return Settings(
+        master_keys={1: settings.master_keys[1]},
+        active_key_version=1,
+        phone_hmac_key=settings.phone_hmac_key,
+    )
+
+
+@pytest.fixture()
 def ids():
     return {"org_id": uuid.uuid4(), "site_id": uuid.uuid4(), "user_id": uuid.uuid4()}

@@ -54,17 +54,27 @@ def _wrap_aad(version: int) -> bytes:
     return ("ref-dek|v=%d" % version).encode("utf-8")
 
 
-def encrypt_field(plaintext, settings, *, kind="generic"):
+def encrypt_field(plaintext, settings, *, kind="generic", version=None):
     """Encrypt one sensitive value into a versioned envelope token.
 
     Returns None for None input so nullable columns keep working. The token is
     a compact JSON blob prefixed with refenc1: and is safe to store as text.
+
+    `version` pins which key-encryption key is used. It defaults to
+    settings.active_key_version, which is correct for ordinary writes. The
+    rotation script passes the *target* version explicitly: a rotation that
+    starts before REF_ACTIVE_KEY_VERSION is bumped must still seal with the
+    target KEK, otherwise a row could be stamped with the target version while
+    its ciphertext stayed under the old KEK.
     """
     if plaintext is None:
         return None
     if not isinstance(plaintext, str):
         raise TypeError("plaintext must be str or None")
-    version = settings.active_key_version
+    if version is None:
+        version = settings.active_key_version
+    else:
+        version = int(version)
     kek = settings.kek(version)
 
     dek = AESGCM.generate_key(bit_length=_KEY_LEN * 8)

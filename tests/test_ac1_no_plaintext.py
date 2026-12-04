@@ -45,11 +45,11 @@ def test_ac1_no_plaintext_in_database(session_factory, settings, ids, engine):
             text("SELECT count(*) FROM ref_payees WHERE phone_encrypted LIKE :p"),
             {"p": "%" + PHONE + "%"},
         ).scalar_one()
-        # The plaintext must not leak into any stored column of the single row.
+        # The plaintext must not leak into any stored column of the seeded row.
         row = conn.execute(text(
             "SELECT bank_account_encrypted, id_number_encrypted, phone_encrypted, phone_hash, name "
-            "FROM ref_payees"
-        )).one()
+            "FROM ref_payees WHERE id = :id"
+        ), {"id": payee_id}).one()
 
     assert bank_hits == 0, "bank account plaintext found in DB"
     assert idn_hits == 0, "ID number plaintext found in DB"
