@@ -36,6 +36,15 @@ import sys
 import uuid
 from pathlib import Path
 
+# Default Windows consoles are cp936/cp1252: printing echoed child output that
+# contains replacement characters must not crash the check (it used to raise
+# UnicodeEncodeError and exit 1 on a stock console).
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):  # pragma: no cover - non-TextIO streams
+        pass
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -61,7 +70,9 @@ def _run_rotate(batch, fail_after=None):
         cmd += ["--fail-after", str(fail_after)]
     # The child prints UTF-8 (PYTHONIOENCODING); decode it the same way so the
     # echoed traceback does not turn into mojibake on a non-UTF-8 console.
-    return subprocess.run(cmd, cwd=str(ROOT), env=os.environ.copy(),
+    child_env = os.environ.copy()
+    child_env["PYTHONIOENCODING"] = "utf-8"
+    return subprocess.run(cmd, cwd=str(ROOT), env=child_env,
                           capture_output=True, text=True, encoding="utf-8",
                           errors="replace")
 

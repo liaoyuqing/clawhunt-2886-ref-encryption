@@ -168,24 +168,28 @@ def test_ac3_reason_trimmed_and_length_cap_boundary(client, session_factory, set
     )
     payee_id = _make_payee(session_factory, settings, ids)
 
+    before = _audit_count(session_factory)
     resp = c.post(
         "/api/admin/ref/payees/%s/reveal-account" % payee_id,
         json={"reason": "   settlement payout   "},
     )
     assert resp.status_code == 200, resp.text
+    assert _audit_count(session_factory) == before + 1
     with session_factory() as db:
-        row = db.execute(
-            select(SensitiveAccessLog).order_by(SensitiveAccessLog.created_at.desc())
-        ).scalars().first()
-        assert row.reason == "settlement payout"
+        rows = db.execute(
+            select(SensitiveAccessLog).where(SensitiveAccessLog.reason == "settlement payout")
+        ).scalars().all()
+        assert len(rows) == 1
 
     exact = "s" * 200
+    before = _audit_count(session_factory)
     resp2 = c.post(
         "/api/admin/ref/payees/%s/reveal-account" % payee_id, json={"reason": exact}
     )
     assert resp2.status_code == 200, resp2.text
+    assert _audit_count(session_factory) == before + 1
     with session_factory() as db:
-        row = db.execute(
-            select(SensitiveAccessLog).order_by(SensitiveAccessLog.created_at.desc())
-        ).scalars().first()
-        assert row.reason == exact
+        rows = db.execute(
+            select(SensitiveAccessLog).where(SensitiveAccessLog.reason == exact)
+        ).scalars().all()
+        assert len(rows) == 1

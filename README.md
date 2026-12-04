@@ -115,13 +115,20 @@ python -m alembic downgrade base
 python -m uvicorn app.main:app --port 8000
 ```
 
-跑测试（默认用临时 SQLite 便于快速自检；指定 `TEST_DATABASE_URL` 则对 PostgreSQL 16 跑）：
+跑测试，两种跑法都应当是绿的：
 
 ```
+# 1) 不接数据库：SQLite 回退，只有 UUID 直查等 PostgreSQL 专属用例被跳过
 python -m pytest
-# PostgreSQL 16 全量：
+# 期望末行：36 passed, 1 skipped（跳过项的 reason 写明需要 PostgreSQL 16）
+
+# 2) 接 PostgreSQL 16（TEST_DATABASE_URL 优先，其次 DATABASE_URL）：
 TEST_DATABASE_URL=postgresql+psycopg://<user>:<password>@<db-host>:<port>/<db> python -m pytest
+# 期望末行：37 passed
 ```
+
+标记为 `pg_only` 的用例需要 PostgreSQL 的 UUID 参数绑定与原生 SQL 语义；SQLite 下自动跳过，
+并在 summary 的 skip 列表里给出原因。
 
 ### 从零复现（Docker，可选）
 
@@ -229,15 +236,20 @@ RESULT: PASS (no hardcoded secrets)
 | AC2 | `python -m pytest tests/test_ac2_rotation.py -v` | `4 passed` |
 | AC2(脚本) | `python scripts/rotate_ref_keys.py --target-version 2 --batch 10 --fail-after 12` 后重跑 `--batch 10` | `rotated_rows=20 remaining_old_version=0 rows_off_version=0 tokens_off_version=0 target_version=2` |
 | AC2(可复算脚本) | `REF_ACTIVE_KEY_VERSION=1 python scripts/ac2_rotation_cli_check.py`（真实 PG16，自建 30 行含 8 行软删除） | 两次重置后 `rotated_rows=20`、`remaining_old_version=0`；`verify total_rows=30 soft_deleted_rows=8 ... old_key_still_opens=0`；`RESULT: PASS` |
-| AC3 | `python -m pytest tests/test_ac3_reveal.py -v` | `8 passed` |
+| AC3 | `python -m pytest tests/test_ac3_reveal.py -v` | `13 passed` |
 | AC4 | `python scripts/check_no_hardcoded_secrets.py --root . --exclude-fixtures` | `scanned_files=.. findings=0` / `RESULT: PASS` |
 | AC4(反向) | 放临时假串后 `python scripts/check_no_hardcoded_secrets.py --root .` | `findings=1` / `RESULT: FAIL` |
 | 离线自检 | `python scripts/offline_selfcheck.py`（不连数据库） | 每条 `CASE=... ACTUAL=... PASS`，末行 `OFFLINE_SELFCHECK_OK` |
-| 全量 | `python -m pytest`（PG16） | `37 passed` |
+| 全量（无数据库） | `python -m pytest`（不设 DB 环境变量） | `36 passed, 1 skipped` |
+| 全量（PG16） | `TEST_DATABASE_URL=... python -m pytest` | `37 passed` |
 | 迁移 | `python -m alembic upgrade head` / `downgrade base` | 退出码 0 |
 
-实测本机 PostgreSQL 16.16 全量：`37 passed, 1 warning in 74.17s`（`docs/checks/pytest-pg16.log`）；
-为避免与其他交付并发争用，测试表建在独立 schema `pid2886r3` 中，跑完即 DROP。
+实测本机 PostgreSQL 16.16 全量：`37 passed, 1 warning in 172.02s`（`docs/checks/pytest-pg16.log`）；
+不接数据库的默认跑法：`36 passed, 1 skipped, 1 warning in 2.39s`（`docs/checks/pytest-nodb.log`，
+skipped 为 `pg_only` 标记的 UUID 直查用例）。为避免与其他交付并发争用，测试表建在独立 schema
+`pid2886r4` 中，跑完即 DROP。
+`scripts/ac2_rotation_cli_check.py` 在默认 cp936 控制台（不设 `PYTHONIOENCODING`）跑出的末行是
+`RESULT: PASS`、`EXIT=0`（`docs/checks/ac2-cli-rotation.log`）。
 `python scripts/offline_selfcheck.py` 的完整输出存于 `docs/checks/offline-selfcheck.log`（末行 `OFFLINE_SELFCHECK_OK`）。
 
 ## 6. 依赖对接点（S2-IAM 接口桩）

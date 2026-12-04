@@ -1,8 +1,10 @@
 """Shared pytest fixtures.
 
-Tests run against a real database. Point TEST_DATABASE_URL at PostgreSQL 16
-(see README); if it is unset a throwaway SQLite file is used so the suite still
-runs. All keys are generated at runtime so no key literal lives in the repo.
+Tests run against a real database. Point TEST_DATABASE_URL (or DATABASE_URL) at
+PostgreSQL 16 and the full suite runs; with neither set a throwaway SQLite file
+is used, so a bare `pytest` still runs the portable tests and skips the few
+cases that need PostgreSQL semantics. All keys are generated at runtime, so no
+key literal lives in the repo.
 """
 from __future__ import annotations
 
@@ -30,11 +32,29 @@ def _b64key() -> str:
 
 @pytest.fixture()
 def db_url(tmp_path):
-    explicit = os.environ.get("TEST_DATABASE_URL")
+    explicit = _resolve_db_url()
     if explicit:
         yield explicit
         return
     yield "sqlite+pysqlite:///" + str(tmp_path / "test.sqlite3")
+
+
+def _resolve_db_url() -> str | None:
+    """TEST_DATABASE_URL wins; DATABASE_URL is the fallback; None means SQLite."""
+    return os.environ.get("TEST_DATABASE_URL") or os.environ.get("DATABASE_URL")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip PostgreSQL-only cases when the suite is running on SQLite."""
+    url = _resolve_db_url() or ""
+    if url.startswith("postgresql"):
+        return
+    skip_pg = pytest.mark.skip(
+        reason="needs PostgreSQL 16 (UUID binding / native SQL semantics); set TEST_DATABASE_URL to run it"
+    )
+    for item in items:
+        if item.get_closest_marker("pg_only"):
+            item.add_marker(skip_pg)
 
 
 @pytest.fixture()

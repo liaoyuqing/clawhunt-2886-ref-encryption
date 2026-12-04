@@ -7,6 +7,7 @@ gives back the original value (equivalence).
 """
 from __future__ import annotations
 
+import pytest
 from sqlalchemy import text
 
 from app.crypto.envelope import decrypt_field
@@ -28,6 +29,7 @@ def _seed_one(session_factory, settings, ids):
         return payee.id
 
 
+@pytest.mark.pg_only
 def test_ac1_no_plaintext_in_database(session_factory, settings, ids, engine):
     payee_id = _seed_one(session_factory, settings, ids)
 
